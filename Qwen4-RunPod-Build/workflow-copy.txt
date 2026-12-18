@@ -1,0 +1,40 @@
+name: Build workstation
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Push checked image to GitHub Container Registry
+        type: boolean
+        required: true
+        default: false
+permissions:
+  contents: read
+  packages: write
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate launcher
+        run: python3 -m unittest -v
+      - name: Free space on disposable GitHub runner
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost
+          df -h /
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/qwen4-ai-workstation:sha-${GITHUB_SHA::12}" >> "$GITHUB_ENV"
+      - name: Compile and inspect image
+        run: |
+          docker build --platform linux/amd64 -t "$IMAGE" .
+          docker run --rm --entrypoint python3 "$IMAGE" -c 'import json; assert len(json.load(open("manifest.json")))==4'
+          docker run --rm --entrypoint /opt/lab/bin/python "$IMAGE" -c 'import jupyterlab,openpyxl,docx,pypdf,pandas,PIL'
+          docker run --rm --entrypoint /opt/web/bin/python "$IMAGE" -c 'import open_webui'
+          docker run --rm --entrypoint /opt/llama/llama-server "$IMAGE" --version
+      - name: Publish versioned image
+        if: inputs.publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE"
+          echo "RunPod Container Image: \`$IMAGE\`" >> "$GITHUB_STEP_SUMMARY"
