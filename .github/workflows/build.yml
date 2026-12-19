@@ -21,7 +21,7 @@ jobs:
       run:
         working-directory: Qwen4-RunPod-Build
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Validate launcher
         run: python3 -m unittest -v
       - name: Free space on disposable GitHub runner
@@ -35,7 +35,13 @@ jobs:
           docker run --rm --entrypoint python3 "$IMAGE" -c 'import json; assert len(json.load(open("manifest.json")))==4'
           docker run --rm --entrypoint /opt/lab/bin/python "$IMAGE" -c 'import jupyterlab,openpyxl,docx,pypdf,pandas,PIL'
           docker run --rm --entrypoint /opt/web/bin/python "$IMAGE" -c 'import open_webui'
-          docker run --rm --entrypoint /opt/llama/llama-server "$IMAGE" --version
+          docker run --rm --entrypoint sh "$IMAGE" -ec '
+            test -x /opt/llama/llama-server
+            test ! -e /driver-stub/libcuda.so.1
+            ldd /opt/llama/llama-server > /tmp/libs
+            cat /tmp/libs
+            if grep "not found" /tmp/libs | grep -v "libcuda.so.1 =>"; then exit 1; fi
+          '
       - name: Publish versioned image
         if: github.event_name == 'push' || inputs.publish
         env:
