@@ -7,7 +7,10 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
     git ca-certificates cmake ninja-build build-essential libssl-dev libcurl4-openssl-dev python3
 WORKDIR /src
 RUN git init && git fetch --depth=1 https://github.com/ggml-org/llama.cpp.git "$LLAMA_REV" && git checkout --detach FETCH_HEAD
-RUN cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF \
+# The CI runner has no GPU driver. Resolve libcuda.so.1 only while linking.
+RUN mkdir /driver-stub && cp /usr/local/cuda/lib64/stubs/libcuda.so /driver-stub/libcuda.so.1 \
+    && nm -D /driver-stub/libcuda.so.1 | grep -w cuMemMap
+RUN cmake -DCMAKE_EXE_LINKER_FLAGS=-Wl,-rpath-link,/driver-stub -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF \
     -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES="$CUDA_ARCH" -DLLAMA_BUILD_TESTS=OFF \
     -DLLAMA_BUILD_SERVER=ON -DLLAMA_BUILD_TOOLS=ON -DCMAKE_BUILD_RPATH_USE_ORIGIN=ON \
     && cmake --build build --target llama-server -j "$JOBS" \
@@ -30,8 +33,9 @@ COPY start.py ./
 RUN python3 start.py --manifest && python3 -m py_compile start.py
 COPY --from=build /out/ /opt/llama/
 ENV LD_LIBRARY_PATH=/opt/llama:${LD_LIBRARY_PATH}
-RUN /opt/lab/bin/jupyter-lab --version && /opt/web/bin/open-webui --help >/dev/null \
-    && /opt/llama/llama-server --help > /tmp/options 2>&1 && grep -q -- '--mmproj' /tmp/options
+RUN --mount=type=bind,from=build,source=/driver-stub,target=/driver-stub \
+    /opt/lab/bin/jupyter-lab --version && /opt/web/bin/open-webui --help >/dev/null \
+    && LD_LIBRARY_PATH="/driver-stub:$LD_LIBRARY_PATH" /opt/llama/llama-server --help > /tmp/options 2>&1 && grep -q -- '--mmproj' /tmp/options
 EXPOSE 3000 8888
 ENTRYPOINT ["/usr/bin/tini","-g","--"]
 CMD ["python3","/opt/workstation/start.py"]
